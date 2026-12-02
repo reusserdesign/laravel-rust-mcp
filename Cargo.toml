@@ -1,0 +1,33 @@
+[package]
+name = "laravel-mcp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Model Context Protocol servers for Laravel for Rust: tools, resources, and prompts over Streamable HTTP and stdio."
+license = "MIT"
+repository = "https://github.com/reusserdesign/laravel-rust-mcp"
+readme = "README.md"
+keywords = ["laravel", "mcp", "model-context-protocol", "ai"]
+categories = ["web-programming"]
+
+[lib]
+name = "laravel_mcp"
+path = "src/lib.rs"
+
+[features]
+# Assertions for testing servers, tools, resources, and prompts. Enable it in dev-dependencies.
+testing = []
+
+[dependencies]
+laravel-rust = { version = "0.1.4", default-features = false }
+base64 = "0.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "sync"] }
+tracing = "0.1"
+url = "2"
+
+[dev-dependencies]
+laravel-mcp = { path = ".", features = ["testing"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
