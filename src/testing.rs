@@ -3,7 +3,7 @@
 //!
 //! ```toml
 //! [dev-dependencies]
-//! laravel-mcp = { version = "0.1", features = ["testing"] }
+//! laravel-mcp-server = { version = "0.1", features = ["testing"] }
 //! ```
 //!
 //! ```ignore
