@@ -11,7 +11,7 @@ use laravel::routing::Route;
 use serde_json::{Value, json};
 
 use crate::console::{Inspector, Start};
-use crate::{McpConfig, Server};
+use crate::{Client, McpConfig, Server};
 
 type Configure = Arc<dyn Fn(&mut Route) + Send + Sync>;
 
@@ -36,7 +36,10 @@ type Configure = Arc<dyn Fn(&mut Route) + Send + Sync>;
 pub struct Mcp {
     web: Vec<(String, Server, Option<Configure>)>,
     local: BTreeMap<String, Server>,
+    clients: BTreeMap<String, ClientFactory>,
 }
+
+type ClientFactory = Arc<dyn Fn() -> Client + Send + Sync>;
 
 impl std::fmt::Debug for Mcp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -87,6 +90,15 @@ impl Mcp {
         self.local.insert(handle.into(), server);
         self
     }
+
+    /// Name a client for another MCP server, to get anywhere in the application with
+    /// [`client`](crate::client). The factory runs each time the client is asked for, so a token
+    /// resolved with `with_token_using` is the current user's.
+    #[must_use]
+    pub fn client(mut self, name: impl Into<String>, factory: impl Fn() -> Client + Send + Sync + 'static) -> Self {
+        self.clients.insert(name.into(), Arc::new(factory));
+        self
+    }
 }
 
 /// The servers registered with the provider, by where they're served.
@@ -98,6 +110,39 @@ pub struct Servers {
     pub local: BTreeMap<String, Server>,
 }
 
+/// The named clients registered with the provider.
+#[derive(Clone, Default)]
+pub struct Clients(BTreeMap<String, ClientFactory>);
+
+impl std::fmt::Debug for Clients {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.keys()).finish()
+    }
+}
+
+impl Clients {
+    /// A new client by the name it was registered under.
+    pub fn get(&self, name: &str) -> Option<Client> {
+        self.0.get(name).map(|factory| factory())
+    }
+}
+
+/// A new client by the name [`Mcp::client`] registered it under.
+///
+/// ```ignore
+/// let tools = laravel_mcp::client("github").await?.tools(None).await?;
+/// ```
+///
+/// # Errors
+///
+/// Fails when no client is registered by that name.
+pub async fn client(name: &str) -> laravel::Result<Client> {
+    let clients = laravel::resolve::<Clients>().await?;
+    clients
+        .get(name)
+        .ok_or_else(|| laravel::Error::msg(format!("No MCP client is registered as `{name}`.")))
+}
+
 impl ServiceProvider for Mcp {
     fn config(&self, config: &mut Config, env: &Env) {
         config.set(McpConfig::from_env(env));
@@ -106,6 +151,7 @@ impl ServiceProvider for Mcp {
     fn register(&self, app: &mut Registrar) {
         let protected = !app.config().section::<McpConfig>().authorization_servers.is_empty();
 
+        app.instance(Clients(self.clients.clone()));
         app.instance(Servers {
             web: self
                 .web

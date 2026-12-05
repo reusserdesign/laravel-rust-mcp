@@ -48,6 +48,7 @@
 //! [request guard]: https://laravel.com/rust/docs/authentication
 
 mod app;
+mod client;
 mod config;
 mod console;
 mod content;
@@ -72,12 +73,13 @@ mod uri_template;
 pub mod testing;
 
 pub use app::{APP_MIME_TYPE, App, AppLink, AppMeta, AppPage, Library, Permission, Visibility};
+pub use client::{Client, ClientPrompt, ClientResource, ClientTool, PromptResult, ResourceReadResult, ToolResult};
 pub use config::McpConfig;
 pub use console::{Inspector, Start};
 pub use content::{Annotations, Content, Icon, IconTheme, ResourceLink, Role};
 pub use http::{AdvertiseProtectedResource, web};
 pub use prompt::{Argument, Prompt};
-pub use provider::{Mcp, Servers};
+pub use provider::{Clients, Mcp, Servers, client};
 pub use request::Request;
 pub use resource::Resource;
 pub use response::Response;
