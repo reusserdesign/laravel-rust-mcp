@@ -155,7 +155,7 @@ impl Server {
     async fn list_tools(&self, incoming: &Incoming, call: &Call) -> Result<Value, RpcError> {
         let request = Self::request(incoming, call, Map::new());
         let mut tools = Vec::new();
-        for tool in &self.inner.tools {
+        for tool in self.listed_tools() {
             if tool.should_register(&request).await {
                 tools.push(tool.definition());
             }
@@ -169,9 +169,9 @@ impl Server {
         let request = Self::request(incoming, call, arguments);
 
         let mut found = None;
-        for tool in &self.inner.tools {
+        for tool in self.listed_tools() {
             if tool.name() == name && tool.should_register(&request).await {
-                found = Some(tool.clone());
+                found = Some(tool);
                 break;
             }
         }
@@ -179,22 +179,7 @@ impl Server {
             return Err(RpcError::invalid_params(format!("Tool [{name}] not found.")));
         };
 
-        if let Some(authorize) = &self.inner.authorize {
-            let tool_call = crate::ToolCall {
-                name: tool.name(),
-                annotations: tool.annotations(),
-            };
-            if let Err(error) = authorize(tool_call, request.clone()).await {
-                return Ok(tool_result(&Response::error(tool_error_message(error))));
-            }
-        }
-
-        let response = match tool.call(request).await {
-            Ok(response) => response,
-            Err(error) => Response::error(tool_error_message(error)),
-        };
-
-        Ok(tool_result(&response))
+        Ok(tool_result(&self.invoke(tool, request).await))
     }
 
     async fn list_resources(&self, incoming: &Incoming, call: &Call, templates: bool) -> Result<Value, RpcError> {

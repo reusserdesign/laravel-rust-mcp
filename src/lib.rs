@@ -63,6 +63,7 @@ mod schema;
 mod server;
 mod stdio;
 mod tool;
+mod tool_search;
 mod uri_template;
 
 #[cfg(feature = "testing")]
@@ -81,6 +82,7 @@ pub use schema::JsonSchema;
 pub use server::{CacheScope, Cacheable, Server};
 pub use stdio::serve_stdio;
 pub use tool::{Tool, ToolAnnotations, ToolCall};
+pub use tool_search::ToolSearchLimits;
 pub use uri_template::UriTemplate;
 
 pub(crate) type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;

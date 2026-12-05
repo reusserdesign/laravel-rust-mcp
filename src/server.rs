@@ -10,7 +10,8 @@ use crate::content::Icon;
 use crate::prompt::ErasedPrompt;
 use crate::resource::ErasedResource;
 use crate::tool::ErasedTool;
-use crate::{BoxFuture, Prompt, Request, Resource, Tool, ToolCall};
+use crate::tool_search::{ExecuteTools, SearchTools, ToolSearchLimits};
+use crate::{BoxFuture, Prompt, Request, Resource, Response, Tool, ToolCall};
 
 /// A check that runs before every tool call.
 pub(crate) type AuthorizeTool = Arc<dyn Fn(ToolCall, Request) -> BoxFuture<'static, laravel::Result<()>> + Send + Sync>;
@@ -58,6 +59,8 @@ pub(crate) struct Inner {
     pub method_cache: BTreeMap<String, Cacheable>,
     pub extensions: Map<String, Value>,
     pub authorize: Option<AuthorizeTool>,
+    pub catalog: Vec<Arc<dyn ErasedTool>>,
+    pub search_limits: ToolSearchLimits,
 }
 
 impl std::fmt::Debug for Server {
@@ -110,6 +113,8 @@ impl Server {
                 method_cache: BTreeMap::new(),
                 extensions: Map::new(),
                 authorize: None,
+                catalog: Vec::new(),
+                search_limits: ToolSearchLimits::default(),
             }),
         }
     }
@@ -161,13 +166,80 @@ impl Server {
     #[must_use]
     pub fn tool(self, tool: impl Tool) -> Self {
         let tool: Arc<dyn ErasedTool> = Arc::new(tool);
-        let name = tool.name();
+        self.assert_new_tool(&tool.name());
+        self.with(|inner| inner.tools.push(tool))
+    }
+
+    /// Offer a tool through the searchable catalog rather than listing it. A server with catalog
+    /// tools lists `search_tools`, which finds them by name, description, and input schema, and
+    /// `execute_tools`, which calls them. The catalog keeps a server with many tools from filling
+    /// the model's context; `should_register` and [`authorize_tools`](Self::authorize_tools) still
+    /// apply to each catalog tool.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the server already has a tool by the same name.
+    #[must_use]
+    pub fn searchable_tool(self, tool: impl Tool) -> Self {
+        let tool: Arc<dyn ErasedTool> = Arc::new(tool);
+        self.assert_new_tool(&tool.name());
+        self.with(|inner| inner.catalog.push(tool))
+    }
+
+    /// How many calls one `execute_tools` call may make, and how large the catalog tools'
+    /// output may be.
+    #[must_use]
+    pub fn tool_search_limits(self, limits: ToolSearchLimits) -> Self {
+        self.with(|inner| {
+            inner.search_limits = ToolSearchLimits {
+                max_tool_calls: limits.max_tool_calls.max(1),
+                max_output_bytes: limits.max_output_bytes.max(256),
+            };
+        })
+    }
+
+    fn assert_new_tool(&self, name: &str) {
+        let taken = self
+            .inner
+            .tools
+            .iter()
+            .chain(&self.inner.catalog)
+            .any(|tool| tool.name() == name)
+            || (name == "search_tools" || name == "execute_tools");
         assert!(
-            !self.inner.tools.iter().any(|existing| existing.name() == name),
+            !taken,
             "the MCP server `{}` already has a tool named `{name}`",
             self.inner.name
         );
-        self.with(|inner| inner.tools.push(tool))
+    }
+
+    /// The tools a client may list and call directly: the server's own, and the catalog's two
+    /// when it has catalog tools.
+    pub(crate) fn listed_tools(&self) -> Vec<Arc<dyn ErasedTool>> {
+        let mut tools = self.inner.tools.clone();
+        if !self.inner.catalog.is_empty() {
+            tools.push(Arc::new(SearchTools { server: self.clone() }));
+            tools.push(Arc::new(ExecuteTools { server: self.clone() }));
+        }
+        tools
+    }
+
+    /// Run a tool, after the server's authorization check, turning a failure into a tool error.
+    pub(crate) async fn invoke(&self, tool: Arc<dyn ErasedTool>, request: Request) -> Response {
+        if let Some(authorize) = &self.inner.authorize {
+            let tool_call = ToolCall {
+                name: tool.name(),
+                annotations: tool.annotations(),
+            };
+            if let Err(error) = authorize(tool_call, request.clone()).await {
+                return Response::error(crate::dispatch::tool_error_message(error));
+            }
+        }
+
+        match tool.call(request).await {
+            Ok(response) => response,
+            Err(error) => Response::error(crate::dispatch::tool_error_message(error)),
+        }
     }
 
     /// Offer a resource or resource template.
@@ -298,6 +370,7 @@ impl Server {
         self.inner
             .tools
             .iter()
+            .chain(&self.inner.catalog)
             .find(|tool| tool.name() == name)
             .map(|tool| tool.schema().headers())
             .unwrap_or_default()
