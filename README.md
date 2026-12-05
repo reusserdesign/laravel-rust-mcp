@@ -155,6 +155,91 @@ impl Prompt for DescribeWeatherPrompt {
 }
 ```
 
+## Tool search
+
+A server with many tools can keep some out of its tool list. Tools added with `searchable_tool` are found through `search_tools`, which searches their names, descriptions, and input schemas, and called through `execute_tools`. `should_register` and `authorize_tools` still apply to each one.
+
+```rust
+Server::new("Weather Server")
+    .tool(CurrentWeatherTool)
+    .searchable_tool(HistoricalWeatherTool)
+    .searchable_tool(WeatherAlertsTool)
+    .tool_search_limits(ToolSearchLimits { max_tool_calls: 25, max_output_bytes: 65_536 })
+```
+
+## Apps
+
+[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) are HTML that hosts render in a sandboxed frame when a linked tool is called. An `App` is served as a `ui://` resource with its Content Security Policy, permissions, and Claude sandbox domain, and `page()` builds a document that loads the client SDK, so its scripts can call `createMcpApp`:
+
+```rust
+pub struct WeatherDashboardApp;
+
+impl App for WeatherDashboardApp {
+    fn description(&self) -> String {
+        "An interactive weather dashboard.".into()
+    }
+
+    fn meta(&self) -> AppMeta {
+        AppMeta::new().connect_domains(["https://api.weather.com"]).libraries([Library::Tailwind])
+    }
+
+    async fn handle(&self, _request: Request) -> laravel::Result<Response> {
+        Ok(self
+            .page()
+            .head(r#"<script type="module">createMcpApp(async (app) => { /* ... */ });</script>"#)
+            .body(r#"<div id="app"></div>"#)
+            .into())
+    }
+}
+```
+
+Register it with `Server::app(WeatherDashboardApp)`, and link a tool with `fn app(&self) -> Option<AppLink> { Some(AppLink::to(&WeatherDashboardApp)) }`. Add `.visibility([Visibility::App])` for tools only the app's UI should call. Servers with apps advertise the `io.modelcontextprotocol/ui` extension.
+
+## Skills
+
+[Agent Skills](https://agentskills.io/specification) are served through the [MCP Skills extension](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills): clients list them with `skills/list` and `skills/get`, and read their files with `resources/read`. A skill is a `SKILL.md`, whose frontmatter `name` matches its directory, and its supporting files:
+
+```rust
+Server::new("Project Server")
+    .skill(Skill::from_files(
+        "release-checklist",
+        [
+            ("SKILL.md", include_str!("../resources/skills/release-checklist/SKILL.md")),
+            ("references/checklist.md", include_str!("../resources/skills/release-checklist/references/checklist.md")),
+        ],
+    ))
+    .skill(Skill::from_directory("resources/skills/house-style").under("engineering").when(|request| async move {
+        request.user::<User>().await.ok().flatten().is_some()
+    }))
+```
+
+`from_files` embeds the files in the binary; `from_directory` reads them when the server is built, skipping dotfiles and symbolic links.
+
+## Client
+
+`Client` connects to other MCP servers, whether yours or a third party's. It asks for `server/discover` and falls back to `initialize` for older servers:
+
+```rust
+let github = Client::web("https://api.githubcopilot.com/mcp/").with_token(token);
+
+for tool in github.tools(None).await? {
+    println!("{}: {}", tool.name, tool.description);
+}
+
+let result = github.call_tool("list_issues", json!({ "owner": "laravel", "repo": "framework" })).await?;
+println!("{}", result.text());
+```
+
+`Client::local("php", ["artisan", "mcp:start", "weather"])` runs a server as a process over stdio, and `Client::in_process(server)` calls one of your servers without a transport. Prompts and resources work the same way, through `prompts`, `get_prompt`, `resources`, and `read_resource`. Use `with_token_using` to resolve a token per call, such as the signed-in user's.
+
+Name clients on the provider to get them anywhere with `laravel_mcp::client`:
+
+```rust
+Mcp::new().client("github", || Client::web("https://api.githubcopilot.com/mcp/").with_token(token()));
+
+let client = laravel_mcp::client("github").await?;
+```
+
 ## Authentication
 
 Authenticate web servers with the application's own middleware, such as `Authenticate::via::<G>()` with a bearer token request guard. A guest gets a `401`, whatever order their client lists its `Accept` types in.
@@ -192,6 +277,14 @@ Lists are separated by commas or spaces.
 | --- | --- |
 | `mcp:start {handle}` | Serve a local server over stdin and stdout. MCP clients run this for you. |
 | `mcp:inspector {handle-or-path}` | Open the [MCP Inspector](https://github.com/modelcontextprotocol/inspector) for a local server, or a web server at a path such as `/mcp/weather`. Needs `npx`. |
+| `make:mcp-server {Name}` | Create a server in `src/mcp/servers`. |
+| `make:mcp-tool {Name}` | Create a tool in `src/mcp/tools`. |
+| `make:mcp-resource {Name}` | Create a resource in `src/mcp/resources`. |
+| `make:mcp-prompt {Name}` | Create a prompt in `src/mcp/prompts`. |
+| `make:mcp-app {Name}` | Create an app in `src/mcp/apps`. |
+| `make:mcp-skill {name}` | Create a `SKILL.md` in `resources/skills/{name}`. |
+
+The `make:mcp-*` commands declare the new module in `src/mcp`, and never overwrite a file.
 
 ## Testing
 
@@ -219,4 +312,4 @@ cargo test --all-features
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The MCP Apps client SDK in `resources/js/mcp-app-sdk.js` is from [Laravel MCP](https://github.com/laravel/mcp), also MIT.
