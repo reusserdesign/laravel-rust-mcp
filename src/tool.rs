@@ -86,6 +86,11 @@ pub trait Tool: Send + Sync + 'static {
         None
     }
 
+    /// The [app](crate::App) hosts render when the tool is called, and who may call the tool.
+    fn app(&self) -> Option<crate::AppLink> {
+        None
+    }
+
     /// Whether to offer the tool for this request, such as only to subscribed users. A tool that
     /// isn't offered can't be called either.
     fn should_register(&self, request: &Request) -> impl Future<Output = bool> + Send {
@@ -207,7 +212,11 @@ impl<T: Tool> ErasedTool for T {
         if !icons.is_empty() {
             definition.insert("icons".into(), icons.iter().map(Icon::resolved).collect());
         }
-        if let Some(meta) = self.meta() {
+        let mut meta = self.meta().unwrap_or_default();
+        if let Some(app) = self.app() {
+            meta.insert("ui".into(), app.to_value());
+        }
+        if !meta.is_empty() {
             definition.insert("_meta".into(), Value::Object(meta));
         }
         Value::Object(definition)

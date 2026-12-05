@@ -223,13 +223,23 @@ impl Server {
         request.arguments = variables;
         let mime_type = resource.mime_type();
         let cache = resource.cache();
+        let contents_meta = resource.contents_meta(&request);
         let response = resource.read(request).await.map_err(rpc_error)?;
         if response.is_error {
             return Err(RpcError::internal(response.text_content()));
         }
 
         let mut result = json!({
-            "contents": response.content.iter().map(|content| content.to_resource_contents(uri, &mime_type)).collect::<Vec<_>>(),
+            "contents": response.content.iter().map(|content| {
+                let mut contents = content.to_resource_contents(uri, &mime_type);
+                if let (Some(Value::Object(extra)), Value::Object(contents)) = (&contents_meta, &mut contents) {
+                    let meta = contents.entry("_meta").or_insert_with(|| Value::Object(Map::new()));
+                    if let Value::Object(meta) = meta {
+                        meta.extend(extra.clone());
+                    }
+                }
+                contents
+            }).collect::<Vec<_>>(),
         });
         if let Some(cache) = cache {
             for (key, value) in cache.to_fields() {

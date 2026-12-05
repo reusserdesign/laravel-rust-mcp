@@ -136,6 +136,11 @@ pub(crate) trait ErasedResource: Send + Sync {
     fn mime_type(&self) -> String;
     fn cache(&self) -> Option<Cacheable>;
     fn definition(&self) -> Value;
+    /// `_meta` to set on each piece of the resource's contents when it's read.
+    fn contents_meta(&self, request: &Request) -> Option<Value> {
+        let _ = request;
+        None
+    }
     fn should_register<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, bool>;
     fn complete<'a>(
         &'a self,

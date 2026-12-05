@@ -47,6 +47,7 @@
 //!
 //! [request guard]: https://laravel.com/rust/docs/authentication
 
+mod app;
 mod config;
 mod console;
 mod content;
@@ -69,6 +70,7 @@ mod uri_template;
 #[cfg(feature = "testing")]
 pub mod testing;
 
+pub use app::{APP_MIME_TYPE, App, AppLink, AppMeta, AppPage, Library, Permission, Visibility};
 pub use config::McpConfig;
 pub use console::{Inspector, Start};
 pub use content::{Annotations, Content, Icon, IconTheme, ResourceLink, Role};

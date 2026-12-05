@@ -61,6 +61,7 @@ pub(crate) struct Inner {
     pub authorize: Option<AuthorizeTool>,
     pub catalog: Vec<Arc<dyn ErasedTool>>,
     pub search_limits: ToolSearchLimits,
+    pub has_apps: bool,
 }
 
 impl std::fmt::Debug for Server {
@@ -115,6 +116,7 @@ impl Server {
                 authorize: None,
                 catalog: Vec::new(),
                 search_limits: ToolSearchLimits::default(),
+                has_apps: false,
             }),
         }
     }
@@ -248,6 +250,17 @@ impl Server {
         self.with(|inner| inner.resources.push(Arc::new(resource)))
     }
 
+    /// Offer an [MCP App](crate::App): HTML that hosts render when a tool linked to it with
+    /// [`Tool::app`](crate::Tool::app) is called. Registering one advertises the
+    /// `io.modelcontextprotocol/ui` extension.
+    #[must_use]
+    pub fn app(self, app: impl crate::App) -> Self {
+        self.with(|inner| {
+            inner.resources.push(Arc::new(crate::app::AppResource(app)));
+            inner.has_apps = true;
+        })
+    }
+
     /// Offer a prompt.
     ///
     /// # Panics
@@ -359,8 +372,12 @@ impl Server {
             "prompts": { "listChanged": false },
             "completions": {},
         });
-        if !self.inner.extensions.is_empty() {
-            capabilities["extensions"] = Value::Object(self.inner.extensions.clone());
+        let mut extensions = self.inner.extensions.clone();
+        if self.inner.has_apps {
+            extensions.entry(crate::app::UI_EXTENSION).or_insert_with(|| json!({}));
+        }
+        if !extensions.is_empty() {
+            capabilities["extensions"] = Value::Object(extensions);
         }
         capabilities
     }
