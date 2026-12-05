@@ -13,8 +13,10 @@ use crate::request::{Notifier, Request};
 use crate::{Response, Server};
 
 /// The methods whose results carry cache hints.
-const CACHEABLE: [&str; 6] = [
+const CACHEABLE: [&str; 8] = [
     "server/discover",
+    "skills/list",
+    "skills/get",
     "tools/list",
     "prompts/list",
     "resources/list",
@@ -105,6 +107,8 @@ impl Server {
             "prompts/get" => self.get_prompt(incoming, call).await,
             "completion/complete" => self.complete(incoming, call).await,
             "subscriptions/listen" => Ok(self.listen(incoming, call)),
+            "skills/list" if !self.inner.skills.is_empty() => self.list_skills(incoming, call).await,
+            "skills/get" if !self.inner.skills.is_empty() => self.get_skill(incoming, call).await,
             method => Err(RpcError::new(
                 crate::protocol::code::METHOD_NOT_FOUND,
                 format!("The method [{method}] was not found."),
@@ -190,6 +194,13 @@ impl Server {
                 resources.push(resource.definition());
             }
         }
+        if !templates {
+            for skill in &self.inner.skills {
+                if skill.offered(&request).await {
+                    resources.push(skill.resource());
+                }
+            }
+        }
         let key = if templates { "resourceTemplates" } else { "resources" };
         self.paginate(incoming, key, resources)
     }
@@ -217,6 +228,13 @@ impl Server {
             }
         }
         let Some((resource, variables)) = found else {
+            for skill in &self.inner.skills {
+                if let Some(contents) = skill.read(uri)
+                    && skill.offered(&request).await
+                {
+                    return Ok(json!({ "contents": [contents] }));
+                }
+            }
             return Err(RpcError::invalid_params(format!("Resource [{uri}] not found.")));
         };
 
@@ -366,6 +384,28 @@ impl Server {
             ));
         }
         json!({ "_meta": { meta::SUBSCRIPTION_ID: id } })
+    }
+
+    async fn list_skills(&self, incoming: &Incoming, call: &Call) -> Result<Value, RpcError> {
+        let request = Self::request(incoming, call, Map::new());
+        let mut skills = Vec::new();
+        for skill in &self.inner.skills {
+            if skill.offered(&request).await {
+                skills.push(skill.entry());
+            }
+        }
+        self.paginate(incoming, "skills", skills)
+    }
+
+    async fn get_skill(&self, incoming: &Incoming, call: &Call) -> Result<Value, RpcError> {
+        let uri = required_string(&incoming.params, "uri")?;
+        let request = Self::request(incoming, call, Map::new());
+        for skill in &self.inner.skills {
+            if skill.uri() == uri && skill.offered(&request).await {
+                return Ok(json!({ "skill": skill.entry() }));
+            }
+        }
+        Err(RpcError::invalid_params(format!("Skill [{uri}] not found.")))
     }
 
     /// One page of a listing, from the request's cursor.

@@ -1,0 +1,136 @@
+mod common;
+
+use common::User;
+use laravel::testing::prelude::*;
+use laravel_mcp::{Server, Skill};
+use serde_json::json;
+
+fn release_checklist() -> Skill {
+    Skill::from_directory(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/skills/release-checklist"
+    ))
+}
+
+fn house_style() -> Skill {
+    Skill::from_files(
+        "house-style",
+        [(
+            "SKILL.md",
+            "---\nname: house-style\ndescription: Write in Reusser's voice.\n---\nBe terse.\n",
+        )],
+    )
+    .under("engineering")
+    .when(|request| async move { request.user::<User>().await.ok().flatten().is_some() })
+}
+
+fn server() -> Server {
+    Server::new("Skills").skill(release_checklist()).skill(house_style())
+}
+
+#[laravel::test(app = common::create)]
+async fn skills_are_listed_with_every_file(_app: Application) {
+    let response = server().test().request("skills/list", json!({})).await;
+    response.assert_ok();
+
+    let result = response.result();
+    assert_eq!(result["ttlMs"], 0);
+    assert_eq!(result["cacheScope"], "private");
+
+    let skills = result["skills"].as_array().unwrap();
+    assert_eq!(skills.len(), 1, "skills offered only to users stay hidden from guests");
+    assert_eq!(skills[0]["uri"], "skill://release-checklist/SKILL.md");
+    assert_eq!(skills[0]["frontmatter"]["license"], "MIT");
+
+    let files: Vec<&str> = skills[0]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["uri"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "skill://release-checklist/SKILL.md",
+            "skill://release-checklist/references/checklist.md"
+        ]
+    );
+    assert!(
+        skills[0]["resources"][0]["digest"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
+}
+
+#[laravel::test(app = common::create)]
+async fn skills_are_fetched_by_uri(_app: Application) {
+    let response = server()
+        .test()
+        .request("skills/get", json!({ "uri": "skill://release-checklist/SKILL.md" }))
+        .await;
+    response.assert_ok();
+    assert_eq!(response.result()["skill"]["frontmatter"]["name"], "release-checklist");
+
+    server()
+        .test()
+        .request(
+            "skills/get",
+            json!({ "uri": "skill://engineering/house-style/SKILL.md" }),
+        )
+        .await
+        .assert_error_code(-32602);
+
+    let user = User {
+        id: 1,
+        name: "Taylor".into(),
+        subscribed: false,
+    };
+    server()
+        .test()
+        .acting_as(&user)
+        .request(
+            "skills/get",
+            json!({ "uri": "skill://engineering/house-style/SKILL.md" }),
+        )
+        .await
+        .assert_ok();
+}
+
+#[laravel::test(app = common::create)]
+async fn skill_files_are_read_as_resources(_app: Application) {
+    let resources = server().test().resources().await;
+    resources
+        .assert_count(1)
+        .assert_registered("skill://release-checklist/SKILL.md");
+    assert_eq!(resources.items()[0]["mimeType"], "text/markdown");
+    assert_eq!(resources.items()[0]["name"], "release-checklist");
+
+    server()
+        .test()
+        .resource("skill://release-checklist/references/checklist.md")
+        .await
+        .assert_ok()
+        .assert_see("Tag the release");
+
+    server()
+        .test()
+        .resource("skill://release-checklist/.hidden-notes")
+        .await
+        .assert_error_code(-32602);
+}
+
+#[laravel::test(app = common::create)]
+async fn servers_with_skills_advertise_the_extension(_app: Application) {
+    let discover = server().test().request("server/discover", json!({})).await;
+    assert_eq!(
+        discover.result()["capabilities"]["extensions"]["io.modelcontextprotocol/skills"],
+        json!({})
+    );
+
+    common::weather()
+        .test()
+        .request("skills/list", json!({}))
+        .await
+        .assert_error_code(-32601);
+}

@@ -62,6 +62,7 @@ pub(crate) struct Inner {
     pub catalog: Vec<Arc<dyn ErasedTool>>,
     pub search_limits: ToolSearchLimits,
     pub has_apps: bool,
+    pub skills: Vec<crate::Skill>,
 }
 
 impl std::fmt::Debug for Server {
@@ -117,6 +118,7 @@ impl Server {
                 catalog: Vec::new(),
                 search_limits: ToolSearchLimits::default(),
                 has_apps: false,
+                skills: Vec::new(),
             }),
         }
     }
@@ -261,6 +263,24 @@ impl Server {
         })
     }
 
+    /// Offer an [agent skill](crate::Skill) through the MCP Skills extension: clients find it
+    /// with `skills/list` and read its files with `resources/read`. Registering one advertises the
+    /// `io.modelcontextprotocol/skills` extension.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the server already has a skill at the same URI.
+    #[must_use]
+    pub fn skill(self, skill: crate::Skill) -> Self {
+        let uri = skill.uri();
+        assert!(
+            !self.inner.skills.iter().any(|existing| existing.uri() == uri),
+            "the MCP server `{}` already has a skill at `{uri}`",
+            self.inner.name
+        );
+        self.with(|inner| inner.skills.push(skill))
+    }
+
     /// Offer a prompt.
     ///
     /// # Panics
@@ -375,6 +395,11 @@ impl Server {
         let mut extensions = self.inner.extensions.clone();
         if self.inner.has_apps {
             extensions.entry(crate::app::UI_EXTENSION).or_insert_with(|| json!({}));
+        }
+        if !self.inner.skills.is_empty() {
+            extensions
+                .entry(crate::skill::SKILLS_EXTENSION)
+                .or_insert_with(|| json!({}));
         }
         if !extensions.is_empty() {
             capabilities["extensions"] = Value::Object(extensions);

@@ -1,0 +1,2 @@
+- Bump the version
+- Tag the release
