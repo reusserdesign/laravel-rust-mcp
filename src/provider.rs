@@ -11,6 +11,7 @@ use laravel::routing::Route;
 use serde_json::{Value, json};
 
 use crate::console::{Inspector, Start};
+use crate::generators::{MakeApp, MakePrompt, MakeResource, MakeServer, MakeSkill, MakeTool};
 use crate::{Client, McpConfig, Server};
 
 type Configure = Arc<dyn Fn(&mut Route) + Send + Sync>;
@@ -162,6 +163,12 @@ impl ServiceProvider for Mcp {
         });
         app.commands().add::<Start>();
         app.commands().add::<Inspector>();
+        app.commands().add::<MakeServer>();
+        app.commands().add::<MakeTool>();
+        app.commands().add::<MakeResource>();
+        app.commands().add::<MakePrompt>();
+        app.commands().add::<MakeApp>();
+        app.commands().add::<MakeSkill>();
 
         let web = self.web.clone();
         app.routing().routes(move |route| {

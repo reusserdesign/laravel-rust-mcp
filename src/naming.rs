@@ -58,6 +58,16 @@ pub(crate) fn kebab_name(basename: &str, suffix: &str) -> String {
         .join("-")
 }
 
+/// A type name as a Rust module or function name: `CurrentWeatherTool` becomes
+/// `current_weather_tool`.
+pub(crate) fn snake_name(basename: &str) -> String {
+    words(basename)
+        .iter()
+        .map(|word| word.to_lowercase())
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
 /// The title a primitive is shown with: the type name's words. `CurrentWeatherTool` becomes
 /// `Current Weather Tool`.
 pub(crate) fn headline(basename: &str) -> String {

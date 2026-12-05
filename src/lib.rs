@@ -53,6 +53,7 @@ mod config;
 mod console;
 mod content;
 mod dispatch;
+mod generators;
 mod http;
 mod naming;
 mod prompt;
@@ -77,6 +78,7 @@ pub use client::{Client, ClientPrompt, ClientResource, ClientTool, PromptResult,
 pub use config::McpConfig;
 pub use console::{Inspector, Start};
 pub use content::{Annotations, Content, Icon, IconTheme, ResourceLink, Role};
+pub use generators::{MakeApp, MakePrompt, MakeResource, MakeServer, MakeSkill, MakeTool};
 pub use http::{AdvertiseProtectedResource, web};
 pub use prompt::{Argument, Prompt};
 pub use provider::{Clients, Mcp, Servers, client};
