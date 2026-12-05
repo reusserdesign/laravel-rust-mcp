@@ -7,7 +7,7 @@ description = "Model Context Protocol servers for Laravel for Rust: tools, resou
 license = "MIT"
 repository = "https://github.com/reusserdesign/laravel-rust-mcp"
 readme = "README.md"
-keywords = ["laravel", "mcp", "model-context-protocol", "ai"]
+keywords = ["laravel", "mcp", "ai", "llm", "json-rpc"]
 categories = ["web-programming"]
 
 [lib]
