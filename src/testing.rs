@@ -228,7 +228,8 @@ impl TestResponse {
         self.result().get("structuredContent")
     }
 
-    /// Every piece of text: tool content, prompt messages, resource contents, and error messages.
+    /// Every piece of text: tool content, prompt messages, resource contents, embedded resources,
+    /// and error messages.
     pub fn text(&self) -> String {
         let result = self.result();
         let mut texts: Vec<String> = Vec::new();
@@ -248,7 +249,8 @@ impl TestResponse {
                     .filter_map(|message| message.get("content")),
             );
         for block in blocks {
-            if let Some(text) = block.get("text").and_then(Value::as_str) {
+            let text = block.get("text").or_else(|| block.pointer("/resource/text"));
+            if let Some(text) = text.and_then(Value::as_str) {
                 texts.push(text.to_owned());
             }
         }
