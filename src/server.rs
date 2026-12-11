@@ -14,6 +14,8 @@ use crate::tool_search::{ExecuteTools, SearchTools, ToolSearchLimits};
 use crate::{BoxFuture, Prompt, Request, Resource, Response, Tool, ToolCall};
 
 /// A check that runs before every tool call.
+pub(crate) type SkillsFor =
+    Arc<dyn Fn(Request) -> BoxFuture<'static, laravel::Result<Vec<crate::Skill>>> + Send + Sync>;
 pub(crate) type AuthorizeTool = Arc<dyn Fn(ToolCall, Request) -> BoxFuture<'static, laravel::Result<()>> + Send + Sync>;
 
 /// An MCP server: the tools, resources, and prompts one endpoint offers.
@@ -63,6 +65,7 @@ pub(crate) struct Inner {
     pub search_limits: ToolSearchLimits,
     pub has_apps: bool,
     pub skills: Vec<crate::Skill>,
+    pub skills_for: Option<SkillsFor>,
 }
 
 impl std::fmt::Debug for Server {
@@ -119,6 +122,7 @@ impl Server {
                 search_limits: ToolSearchLimits::default(),
                 has_apps: false,
                 skills: Vec::new(),
+                skills_for: None,
             }),
         }
     }
@@ -281,6 +285,45 @@ impl Server {
         self.with(|inner| inner.skills.push(skill))
     }
 
+    /// Offer skills built for each request, such as ones kept in a database or written for the
+    /// caller, as laravel/mcp's `Server::boot()` adds them with `Skill::make`. `skills` runs
+    /// whenever skills are listed or read, alongside the skills added with [`skill`](Self::skill).
+    /// An error is reported, and the caller gets the added skills alone. Setting it advertises
+    /// the `io.modelcontextprotocol/skills` extension.
+    ///
+    /// ```ignore
+    /// Server::new("Docs").skills_for(|request: Request| async move {
+    ///     let stored = StoredSkill::for_user(&request).await?;
+    ///     Ok(stored.into_iter().map(|s| Skill::new(s.name, s.description, s.body)).collect())
+    /// })
+    /// ```
+    #[must_use]
+    pub fn skills_for<F, Fut>(self, skills: F) -> Self
+    where
+        F: Fn(Request) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = laravel::Result<Vec<crate::Skill>>> + Send + 'static,
+    {
+        let skills: SkillsFor = Arc::new(move |request| Box::pin(skills(request)));
+        self.with(|inner| inner.skills_for = Some(skills))
+    }
+
+    /// Whether the server offers skills: added ones, or ones it builds for each request.
+    pub(crate) fn has_skills(&self) -> bool {
+        !self.inner.skills.is_empty() || self.inner.skills_for.is_some()
+    }
+
+    /// The added skills and the ones [`skills_for`](Self::skills_for) builds for `request`.
+    pub(crate) async fn skills(&self, request: &Request) -> Vec<crate::Skill> {
+        let mut skills = self.inner.skills.clone();
+        if let Some(build) = &self.inner.skills_for {
+            match build(request.clone()).await {
+                Ok(built) => skills.extend(built),
+                Err(error) => laravel::report(error),
+            }
+        }
+        skills
+    }
+
     /// Offer a prompt.
     ///
     /// # Panics
@@ -396,7 +439,7 @@ impl Server {
         if self.inner.has_apps {
             extensions.entry(crate::app::UI_EXTENSION).or_insert_with(|| json!({}));
         }
-        if !self.inner.skills.is_empty() {
+        if self.has_skills() {
             extensions
                 .entry(crate::skill::SKILLS_EXTENSION)
                 .or_insert_with(|| json!({}));

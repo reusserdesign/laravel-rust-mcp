@@ -222,6 +222,15 @@ Skill::new("deploy", "Deploy the app to staging, then production.", "# Deploy")
     .file("references/steps.md", "1. Run the tests.\n2. Ship it.\n")
 ```
 
+For skills that change while the server runs, or differ by caller, `skills_for` builds them for each request, as upstream's `Server::boot()` does:
+
+```rust
+Server::new("Docs").skills_for(|request: Request| async move {
+    let stored = StoredSkill::for_user(&request).await?;
+    Ok(stored.into_iter().map(|skill| Skill::new(skill.name, skill.description, skill.body)).collect())
+})
+```
+
 ## Client
 
 `Client` connects to other MCP servers, whether yours or a third party's. It asks for `server/discover` and falls back to `initialize` for older servers:
