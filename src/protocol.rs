@@ -108,6 +108,17 @@ pub(crate) fn notification_message(method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "method": method, "params": params })
 }
 
+/// The parameter a request mirrors in its `Mcp-Name` header: the tool or prompt name, the
+/// resource URI, or, for the Tasks extension, the task id.
+pub(crate) fn name_key(method: &str) -> Option<&'static str> {
+    match method {
+        "tools/call" | "prompts/get" => Some("name"),
+        "resources/read" => Some("uri"),
+        "tasks/get" | "tasks/update" | "tasks/cancel" => Some("taskId"),
+        _ => None,
+    }
+}
+
 /// One message read from a client, checked against the JSON-RPC envelope.
 #[derive(Debug, Clone)]
 pub(crate) struct Incoming {
@@ -199,13 +210,10 @@ impl Incoming {
         self.meta()?.get(meta::PROTOCOL_VERSION)?.as_str()
     }
 
-    /// The value `Mcp-Name` must carry: the tool or prompt name, or the resource URI.
+    /// The value `Mcp-Name` must carry: the tool or prompt name, the resource URI, or the task
+    /// id.
     pub fn header_name(&self) -> Option<&str> {
-        match self.method.as_str() {
-            "tools/call" | "prompts/get" => self.params.get("name")?.as_str(),
-            "resources/read" => self.params.get("uri")?.as_str(),
-            _ => None,
-        }
+        self.params.get(name_key(&self.method)?)?.as_str()
     }
 
     /// Checks a stateless request's version and capabilities.
@@ -262,6 +270,26 @@ mod tests {
         let error = incoming.check_modern().unwrap_err();
         assert_eq!(error.code, code::UNSUPPORTED_PROTOCOL_VERSION);
         assert_eq!(error.data.unwrap()["requested"], "1900-01-01");
+    }
+
+    #[test]
+    fn requests_name_their_target_for_the_name_header() {
+        for (method, key, value) in [
+            ("tools/call", "name", "get_weather"),
+            ("prompts/get", "name", "summarize"),
+            ("resources/read", "uri", "file:///projects/myapp/config.json"),
+            ("tasks/get", "taskId", "786512e2-9e0d-44bd-8f29-789f320fe840"),
+            ("tasks/update", "taskId", "786512e2-9e0d-44bd-8f29-789f320fe840"),
+            ("tasks/cancel", "taskId", "786512e2-9e0d-44bd-8f29-789f320fe840"),
+        ] {
+            let incoming =
+                Incoming::parse(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": { key: value } }))
+                    .unwrap();
+            assert_eq!(incoming.header_name(), Some(value), "{method}");
+        }
+
+        let list = Incoming::parse(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
+        assert_eq!(list.header_name(), None);
     }
 
     #[test]
