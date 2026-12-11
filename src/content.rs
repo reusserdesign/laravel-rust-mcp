@@ -316,6 +316,11 @@ impl Content {
         self
     }
 
+    /// Whether this is an embedded resource.
+    pub(crate) fn is_embedded(&self) -> bool {
+        matches!(self.body, Body::Embedded(_))
+    }
+
     /// The text, if this is text.
     pub fn as_text(&self) -> Option<&str> {
         match &self.body {
