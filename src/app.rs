@@ -13,9 +13,6 @@ use crate::naming::{headline, kebab_name, type_basename};
 use crate::resource::ErasedResource;
 use crate::{BoxFuture, Cacheable, Request, Response, UriTemplate};
 
-/// The extension hosts advertise for MCP Apps.
-pub(crate) const UI_EXTENSION: &str = "io.modelcontextprotocol/ui";
-
 /// The MIME type of an app's HTML.
 pub const APP_MIME_TYPE: &str = "text/html;profile=mcp-app";
 

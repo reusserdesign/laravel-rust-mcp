@@ -22,6 +22,16 @@ pub(crate) mod meta {
     pub const SUBSCRIPTION_ID: &str = "io.modelcontextprotocol/subscriptionId";
 }
 
+/// The identifiers of the extensions this package serves, for
+/// [`Request::client_supports_extension`](crate::Request::client_supports_extension) and
+/// [`Server::extension`](crate::Server::extension).
+pub mod extension {
+    /// [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview).
+    pub const UI: &str = "io.modelcontextprotocol/ui";
+    /// The [MCP Skills extension](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills).
+    pub const SKILLS: &str = "io.modelcontextprotocol/skills";
+}
+
 /// JSON-RPC and MCP error codes.
 pub mod code {
     pub const PARSE_ERROR: i64 = -32700;
