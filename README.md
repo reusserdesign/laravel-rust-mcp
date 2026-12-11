@@ -107,6 +107,8 @@ Ok(Response::embedded_resource(&BrandGuidelinesResource, &request)
     .and(Response::text(markdown).as_resource("file:///notes/standup.md", Some("text/markdown"))))
 ```
 
+An embedded resource keeps its own annotations. `merge_annotations` sets the ones you give and keeps the rest, as upstream's `annotations` argument does: `response.merge_annotations(Annotations::new().priority(0.9))`.
+
 ## Resources
 
 ```rust

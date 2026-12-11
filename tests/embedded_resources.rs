@@ -279,3 +279,31 @@ async fn embedding_refuses_what_it_cannot_embed(_app: Application) {
         "Resource [file://resources/pair] must return exactly one content item to be embedded, but returned 2."
     );
 }
+
+struct PriorityTool;
+
+impl Tool for PriorityTool {
+    fn description(&self) -> String {
+        "Embeds the daily plan at a lower priority.".into()
+    }
+
+    async fn handle(&self, request: Request) -> laravel::Result<Response> {
+        Ok(Response::embedded_resource(&DailyPlanResource, &request)
+            .await?
+            .merge_annotations(Annotations::new().priority(0.9).last_modified("2026-01-12T15:00:58Z")))
+    }
+}
+
+#[laravel::test(app = common::create)]
+async fn embedded_resources_merge_annotations_over_their_own(_app: Application) {
+    let response = Server::new("Notes")
+        .tool(PriorityTool)
+        .test()
+        .tool(PriorityTool, json!({}))
+        .await;
+
+    assert_eq!(
+        response.assert_ok().result()["content"][0]["annotations"],
+        json!({ "audience": ["user"], "priority": 0.9, "lastModified": "2026-01-12T15:00:58Z" })
+    );
+}
