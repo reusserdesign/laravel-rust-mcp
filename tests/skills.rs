@@ -134,3 +134,44 @@ async fn servers_with_skills_advertise_the_extension(_app: Application) {
         .await
         .assert_error_code(-32601);
 }
+
+#[laravel::test(app = common::create)]
+async fn skills_are_built_from_their_contents(_app: Application) {
+    let server = Server::new("Skills").skill(
+        Skill::new("deploy", "Deploy the app: staging, then production.", "# Deploy")
+            .file("references/steps.md", "1. Ship it.\n"),
+    );
+    let skill_md = "---\nname: deploy\ndescription: \"Deploy the app: staging, then production.\"\n---\n\n# Deploy\n";
+
+    let list = server.test().request("skills/list", json!({})).await;
+    list.assert_ok();
+    let entry = &list.result()["skills"][0];
+    assert_eq!(entry["uri"], "skill://deploy/SKILL.md");
+    assert_eq!(
+        entry["frontmatter"],
+        json!({ "name": "deploy", "description": "Deploy the app: staging, then production." })
+    );
+    assert_eq!(entry["resources"][0]["uri"], "skill://deploy/SKILL.md");
+    assert_eq!(entry["resources"][0]["size"], skill_md.len());
+    assert_eq!(entry["resources"][1]["uri"], "skill://deploy/references/steps.md");
+    assert_eq!(entry["resources"][1]["size"], 12);
+
+    let get = server
+        .test()
+        .request("skills/get", json!({ "uri": "skill://deploy/SKILL.md" }))
+        .await;
+    assert_eq!(&get.result()["skill"], entry);
+
+    assert_eq!(server.test().resource("skill://deploy/SKILL.md").await.text(), skill_md);
+    server
+        .test()
+        .resource("skill://deploy/references/steps.md")
+        .await
+        .assert_ok()
+        .assert_see("1. Ship it.");
+    server
+        .test()
+        .resource("skill://deploy/missing.md")
+        .await
+        .assert_error_code(-32602);
+}

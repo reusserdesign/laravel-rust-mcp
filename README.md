@@ -215,6 +215,13 @@ Server::new("Project Server")
 
 `from_files` embeds the files in the binary; `from_directory` reads them when the server is built, skipping dotfiles and symbolic links.
 
+Skills stored elsewhere, such as in a database, are built from their contents with `Skill::new`, which writes the `SKILL.md` frontmatter from the name and description and adds the instructions as its body:
+
+```rust
+Skill::new("deploy", "Deploy the app to staging, then production.", "# Deploy")
+    .file("references/steps.md", "1. Run the tests.\n2. Ship it.\n")
+```
+
 ## Client
 
 `Client` connects to other MCP servers, whether yours or a third party's. It asks for `server/discover` and falls back to `initialize` for older servers:
