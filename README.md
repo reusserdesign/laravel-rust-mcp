@@ -90,7 +90,7 @@ An `Err` from `handle` becomes a result with `isError` set, so the model sees wh
 
 ### Requests
 
-`Request` reads arguments with `string`, `integer`, `number`, `boolean`, `array`, `get` and `filled`, or deserializes them all with `parse`. `validate` takes Laravel validation `Rules`. `user` and `authenticated` return the signed-in user, `http` the HTTP request (`None` over stdio), and `client_supports` checks a client capability.
+`Request` reads arguments with `string`, `integer`, `number`, `boolean`, `array`, `get` and `filled`, or deserializes them all with `parse`. `validate` takes Laravel validation `Rules`. `user` and `authenticated` return the signed-in user, `http` the HTTP request (`None` over stdio), `client_supports` checks a client capability, and `client_supports_extension` an extension by its identifier, such as `protocol::extension::UI`.
 
 Long calls can report progress with `request.progress(...)` or send any notification with `request.notify(...)`. Over HTTP, the call then answers with a server-sent event stream instead of JSON.
 

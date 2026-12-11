@@ -13,9 +13,6 @@ use sha2::{Digest, Sha256};
 
 use crate::{BoxFuture, Request};
 
-/// The extension's identifier.
-pub(crate) const SKILLS_EXTENSION: &str = "io.modelcontextprotocol/skills";
-
 /// The most files one skill may hold.
 const MAX_FILES: usize = 512;
 

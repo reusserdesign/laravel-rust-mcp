@@ -189,6 +189,19 @@ impl Request {
         }
     }
 
+    /// Whether the client declared an extension, such as [`extension::UI`]. The identifier is
+    /// one key, so the dots in it aren't read as a path the way
+    /// [`client_supports`](Self::client_supports) reads them.
+    ///
+    /// [`extension::UI`]: crate::protocol::extension::UI
+    pub fn client_supports_extension(&self, id: &str) -> bool {
+        self.meta
+            .get(meta::CLIENT_CAPABILITIES)
+            .and_then(|capabilities| capabilities.get("extensions"))
+            .and_then(|extensions| extensions.get(id))
+            .is_some_and(Value::is_object)
+    }
+
     /// The HTTP request the call arrived in. `None` over stdio and in tests that don't go through
     /// HTTP.
     pub fn http(&self) -> Option<&laravel::http::Request> {
@@ -271,6 +284,7 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::extension;
 
     fn request(arguments: Value) -> Request {
         Request::new(arguments.as_object().unwrap().clone())
@@ -308,5 +322,19 @@ mod tests {
         assert!(!request.client_supports("elicitation.url"));
         assert!(!request.client_supports("experimental.flag"));
         assert!(!request.client_supports("sampling"));
+    }
+
+    #[test]
+    fn extensions_are_read_by_id() {
+        let mut request = Request::default();
+        request.meta.insert(
+            meta::CLIENT_CAPABILITIES.into(),
+            json!({ "extensions": { "io.modelcontextprotocol/ui": {}, "io.modelcontextprotocol/tasks": {} } }),
+        );
+
+        assert!(request.client_supports_extension(extension::UI));
+        assert!(request.client_supports_extension("io.modelcontextprotocol/tasks"));
+        assert!(!request.client_supports_extension(extension::SKILLS));
+        assert!(!Request::default().client_supports_extension(extension::UI));
     }
 }
