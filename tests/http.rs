@@ -183,6 +183,59 @@ async fn legacy_clients_initialize(app: Application) {
 }
 
 #[laravel::test(app = common::create)]
+async fn legacy_requests_must_match_the_method_and_name_headers_they_send(app: Application) {
+    let call = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "current-weather", "arguments": { "location": "Paris" } },
+    });
+
+    let name = app
+        .post("/mcp/weather")
+        .header("mcp-protocol-version", "2025-11-25")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", "get-forecast")
+        .json(call.clone())
+        .await;
+    name.assert_status(400);
+    assert_eq!(
+        name.json()["error"],
+        json!({
+            "code": -32020,
+            "message": "Header mismatch: Mcp-Name header value 'get-forecast' does not match body value 'current-weather'",
+        })
+    );
+
+    let method = app
+        .post("/mcp/weather")
+        .header("mcp-protocol-version", "2025-11-25")
+        .header("mcp-method", "tools/list")
+        .json(call.clone())
+        .await;
+    method.assert_status(400);
+    assert_eq!(
+        method.json()["error"],
+        json!({
+            "code": -32020,
+            "message": "Header mismatch: Mcp-Method header value 'tools/list' does not match body value 'tools/call'",
+        })
+    );
+
+    let matching = app
+        .post("/mcp/weather")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", "current-weather")
+        .json(call)
+        .await;
+    matching.assert_ok();
+    assert_eq!(
+        matching.json()["result"]["content"][0]["text"],
+        "The weather in Paris is 72°F and sunny."
+    );
+}
+
+#[laravel::test(app = common::create)]
 async fn errors_map_to_http_statuses(app: Application) {
     let unknown = post(&app, "/mcp/weather", "nope/nope", None, json!({})).await;
     unknown.assert_status(404);
