@@ -294,6 +294,22 @@ impl Tool for PriorityTool {
     }
 }
 
+struct EmbeddingResource;
+
+impl Resource for EmbeddingResource {
+    fn description(&self) -> String {
+        "Embeds the daily plan.".into()
+    }
+
+    fn uri(&self) -> String {
+        "file://resources/embedding.md".into()
+    }
+
+    async fn handle(&self, request: Request) -> laravel::Result<Response> {
+        Response::embedded_resource(&DailyPlanResource, &request).await
+    }
+}
+
 #[laravel::test(app = common::create)]
 async fn embedded_resources_merge_annotations_over_their_own(_app: Application) {
     let response = Server::new("Notes")
@@ -306,4 +322,24 @@ async fn embedded_resources_merge_annotations_over_their_own(_app: Application) 
         response.assert_ok().result()["content"][0]["annotations"],
         json!({ "audience": ["user"], "priority": 0.9, "lastModified": "2026-01-12T15:00:58Z" })
     );
+}
+
+#[laravel::test(app = common::create)]
+async fn resources_cant_answer_with_an_embedded_resource(_app: Application) {
+    let server = || {
+        Server::new("Notes")
+            .resource(EmbeddingResource)
+            .resource(DailyPlanResource)
+    };
+
+    server()
+        .test()
+        .resource("file://resources/embedding.md")
+        .await
+        .assert_error_code(-32603);
+    server()
+        .test()
+        .resource("file://resources/daily-plan.md")
+        .await
+        .assert_ok();
 }
