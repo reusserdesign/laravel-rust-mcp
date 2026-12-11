@@ -44,7 +44,8 @@ type Condition = Arc<dyn Fn(Request) -> BoxFuture<'static, bool> + Send + Sync>;
 ///
 /// A deployed application is a single binary, so embed the files with `include_str!` or
 /// `include_bytes!` and [`from_files`](Self::from_files), or ship the directory alongside the
-/// binary and use [`from_directory`](Self::from_directory).
+/// binary and use [`from_directory`](Self::from_directory). Skills kept elsewhere, such as in a
+/// database, are built from their contents with [`new`](Self::new).
 #[derive(Clone)]
 pub struct Skill {
     path: String,
@@ -63,6 +64,68 @@ impl std::fmt::Debug for Skill {
 }
 
 impl Skill {
+    /// A skill built from its contents rather than files, such as one stored in a database. The
+    /// `SKILL.md` gets frontmatter with the `name` and `description`, then the instructions as its
+    /// body. Add supporting files with [`file`](Self::file).
+    ///
+    /// ```
+    /// use laravel_mcp::Skill;
+    ///
+    /// let skill = Skill::new("deploy", "Deploy the app to staging, then production.", "# Deploy")
+    ///     .file("references/steps.md", "1. Run the tests.\n2. Ship it.\n");
+    ///
+    /// assert_eq!(skill.uri(), "skill://deploy/SKILL.md");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the name isn't 1 to 64 lowercase letters and digits in hyphen-separated words,
+    /// or the description is empty or longer than 1,024 characters.
+    pub fn new(name: impl Into<String>, description: impl Into<String>, instructions: impl AsRef<str>) -> Self {
+        let name = name.into();
+        let description = description.into();
+        assert!(
+            valid_name(&name),
+            "the skill name `{name}` must be 1 to 64 lowercase letters and digits in hyphen-separated words"
+        );
+        assert!(
+            !description.trim().is_empty() && description.chars().count() <= 1024,
+            "the skill `{name}` needs a description of 1 to 1024 characters"
+        );
+
+        let skill_md = format!(
+            "---\nname: {name}\ndescription: {}\n---\n\n{}\n",
+            yaml_string(&description),
+            instructions.as_ref()
+        );
+        let mut skill = Self::from_files(name.clone(), [("SKILL.md", skill_md)]);
+        skill.frontmatter = Map::from_iter([("name".into(), name.into()), ("description".into(), description.into())]);
+        skill
+    }
+
+    /// Add a supporting file at a path inside the skill, such as `references/steps.md`, replacing
+    /// any file already there.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the path isn't plain or is `SKILL.md`, or the skill passes 512 files or 16 MiB.
+    #[must_use]
+    pub fn file(mut self, file: impl Into<String>, contents: impl AsRef<[u8]>) -> Self {
+        let file = file.into();
+        let path = &self.path;
+        assert!(
+            plain(&file),
+            "the skill `{path}` has a file with a path that isn't plain: `{file}`"
+        );
+        assert!(file != "SKILL.md", "the skill `{path}` already has a SKILL.md");
+
+        self.files.retain(|(existing, _)| *existing != file);
+        self.files.push((file, Arc::from(contents.as_ref())));
+        self.files.sort_by(|left, right| left.0.cmp(&right.0));
+        within_limits(&self.path, &self.files);
+        self
+    }
+
     /// A skill made of the given files, by their paths inside the skill. `path` is where the
     /// skill sits under `skill://`, such as `release-checklist` or
     /// `engineering/release-checklist`; its last segment must be the frontmatter's `name`.
@@ -91,12 +154,7 @@ impl Skill {
         files.sort_by(|left, right| left.0.cmp(&right.0));
         files.dedup_by(|left, right| left.0 == right.0);
 
-        let total: usize = files.iter().map(|(_, contents)| contents.len()).sum();
-        assert!(
-            files.len() <= MAX_FILES,
-            "the skill `{path}` has more than {MAX_FILES} files"
-        );
-        assert!(total <= MAX_BYTES, "the skill `{path}` is larger than 16 MiB");
+        within_limits(&path, &files);
 
         let skill_md = files
             .iter()
@@ -241,6 +299,45 @@ impl Skill {
             Ok(text) if is_text(mime_type) => json!({ "uri": uri, "mimeType": mime_type, "text": text }),
             _ => json!({ "uri": uri, "mimeType": mime_type, "blob": STANDARD.encode(contents) }),
         })
+    }
+}
+
+fn within_limits(path: &str, files: &[(String, Arc<[u8]>)]) {
+    let total: usize = files.iter().map(|(_, contents)| contents.len()).sum();
+    assert!(
+        files.len() <= MAX_FILES,
+        "the skill `{path}` has more than {MAX_FILES} files"
+    );
+    assert!(total <= MAX_BYTES, "the skill `{path}` is larger than 16 MiB");
+}
+
+/// Whether a name follows the Agent Skills rules: at most 64 characters of lowercase letters and
+/// digits, in words joined by single hyphens.
+fn valid_name(name: &str) -> bool {
+    name.chars().count() <= 64
+        && name.split('-').all(|word| {
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|c| c.is_numeric() || (c.is_alphabetic() && !c.is_uppercase()))
+        })
+}
+
+/// A string as a YAML scalar, quoted when it would otherwise read as something else. JSON's
+/// double-quoted strings are also YAML's.
+fn yaml_string(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text.trim() == text
+        && !text.contains(": ")
+        && !text.contains(" #")
+        && !text.ends_with(':')
+        && !text.chars().any(char::is_control)
+        && !text.starts_with(|c: char| "-?:,[]{}#&*!|>'\"%@`".contains(c))
+        && matches!(scalar(text), Value::String(_));
+    if plain {
+        text.to_owned()
+    } else {
+        Value::String(text.to_owned()).to_string()
     }
 }
 
@@ -432,6 +529,47 @@ mod tests {
             "image/png"
         );
         assert!(skill.read("skill://engineering/house-style/nope.md").is_none());
+    }
+
+    #[test]
+    fn descriptions_are_quoted_only_when_they_must_be() {
+        assert_eq!(yaml_string("Deploy the app."), "Deploy the app.");
+        assert_eq!(
+            yaml_string("Deploy the app: staging, then production."),
+            "\"Deploy the app: staging, then production.\""
+        );
+        assert_eq!(yaml_string("true"), "\"true\"");
+        assert_eq!(yaml_string("42"), "\"42\"");
+        assert_eq!(yaml_string("- a list?"), "\"- a list?\"");
+        assert_eq!(yaml_string("Two\nlines"), "\"Two\\nlines\"");
+    }
+
+    #[test]
+    fn names_follow_the_agent_skills_rules() {
+        assert!(valid_name("deploy"));
+        assert!(valid_name("release-checklist-2"));
+        assert!(!valid_name("Bad Name"));
+        assert!(!valid_name("Deploy"));
+        assert!(!valid_name("-deploy"));
+        assert!(!valid_name("de--ploy"));
+        assert!(!valid_name("engineering/deploy"));
+        assert!(!valid_name(""));
+        assert!(!valid_name(&"a".repeat(65)));
+    }
+
+    #[test]
+    #[should_panic(expected = "the skill name `Bad Name` must be")]
+    fn skills_built_from_contents_need_a_valid_name() {
+        let _ = Skill::new("Bad Name", "A demo skill.", "# Demo");
+    }
+
+    #[test]
+    #[should_panic(expected = "has more than 512 files")]
+    fn skills_built_from_contents_keep_to_the_file_limit() {
+        let mut skill = Skill::new("demo", "A demo skill.", "# Demo");
+        for index in 1..=MAX_FILES {
+            skill = skill.file(format!("file-{index}.md"), "x");
+        }
     }
 
     #[test]
