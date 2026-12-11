@@ -199,9 +199,13 @@ pub(crate) enum Body {
         mime_type: Option<String>,
     },
     Link(ResourceLink),
+    /// A resource's contents, embedded so the client needn't read it: its `uri`, `mimeType`, and
+    /// `text` or `blob`.
+    Embedded(Map<String, Value>),
 }
 
-/// One piece of a response: text, an image, audio, binary data, or a resource link.
+/// One piece of a response: text, an image, audio, binary data, a resource link, or an embedded
+/// resource.
 ///
 /// Most handlers build content through [`Response`](crate::Response)'s constructors; use
 /// `Content` to set metadata or a role on one piece of a response with several.
@@ -255,6 +259,43 @@ impl Content {
         Self::new(Body::Link(link))
     }
 
+    /// Embed text or binary contents as a resource at `uri`, so the client gets them inline with
+    /// their URI and MIME type. The role, annotations, and `_meta` stay: the `_meta` moves onto
+    /// the resource contents. To embed one of your [`Resource`](crate::Resource)s, use
+    /// [`Response::embedded_resource`](crate::Response::embedded_resource).
+    ///
+    /// ```
+    /// use laravel_mcp::Content;
+    ///
+    /// let notes = Content::text("# Standup").as_resource("file:///notes/standup.md", Some("text/markdown"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics for content other than text or binary contents.
+    #[must_use]
+    pub fn as_resource(mut self, uri: impl Into<String>, mime_type: Option<&str>) -> Self {
+        let mut contents = Map::new();
+        contents.insert("uri".into(), uri.into().into());
+        let (key, value, own_mime_type) = match &self.body {
+            Body::Text(text) => ("text", Value::String(text.clone()), None),
+            Body::Blob { data, mime_type } => ("blob", STANDARD.encode(data).into(), mime_type.clone()),
+            Body::Image { .. } => panic!("image content may not be embedded as a resource"),
+            Body::Audio { .. } => panic!("audio content may not be embedded as a resource"),
+            Body::Link(_) => panic!("resource link content may not be embedded as a resource"),
+            Body::Embedded(_) => panic!("an embedded resource may not be embedded again"),
+        };
+        if let Some(mime_type) = mime_type.map(str::to_owned).or(own_mime_type) {
+            contents.insert("mimeType".into(), mime_type.into());
+        }
+        contents.insert(key.into(), value);
+        if !self.meta.is_empty() {
+            contents.insert("_meta".into(), Value::Object(std::mem::take(&mut self.meta)));
+        }
+        self.body = Body::Embedded(contents);
+        self
+    }
+
     /// Mark a prompt message as the assistant's. Messages are the user's otherwise.
     #[must_use]
     pub fn as_assistant(mut self) -> Self {
@@ -302,6 +343,7 @@ impl Content {
                 },
             }),
             Body::Link(link) => link_block(link),
+            Body::Embedded(contents) => json!({ "type": "resource", "resource": contents }),
         };
         self.decorate(&mut block);
         block
@@ -320,6 +362,12 @@ impl Content {
                 "blob": STANDARD.encode(data),
             }),
             Body::Link(link) => json!({ "uri": uri, "mimeType": mime_type, "text": link.uri }),
+            Body::Embedded(contents) => {
+                let mut contents = contents.clone();
+                contents.insert("uri".into(), uri.into());
+                contents.entry("mimeType").or_insert_with(|| mime_type.into());
+                Value::Object(contents)
+            }
         };
         if !self.meta.is_empty()
             && let Value::Object(contents) = &mut contents
@@ -378,5 +426,59 @@ impl From<&str> for Content {
 impl From<String> for Content {
     fn from(text: String) -> Self {
         Self::text(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_embedded_under_a_uri() {
+        let content = Content::text("# Standup")
+            .as_resource("file:///notes/standup.md", Some("text/markdown"))
+            .annotations(Annotations::new().audience([Role::Assistant]));
+
+        assert_eq!(
+            content.to_block(),
+            json!({
+                "type": "resource",
+                "resource": { "uri": "file:///notes/standup.md", "mimeType": "text/markdown", "text": "# Standup" },
+                "annotations": { "audience": ["assistant"] },
+            })
+        );
+    }
+
+    #[test]
+    fn blobs_are_embedded_as_base64() {
+        let content = Content::blob("raw-bytes").as_resource("file:///images/logo.png", Some("image/png"));
+
+        assert_eq!(
+            content.to_block()["resource"],
+            json!({ "uri": "file:///images/logo.png", "mimeType": "image/png", "blob": STANDARD.encode("raw-bytes") })
+        );
+    }
+
+    #[test]
+    fn embedding_keeps_empty_text_the_role_and_the_meta() {
+        let content = Content::text("")
+            .as_assistant()
+            .with_meta("source", "notes")
+            .as_resource("file:///notes/empty.txt", None);
+
+        assert_eq!(content.role, Role::Assistant);
+        assert_eq!(
+            content.to_block(),
+            json!({
+                "type": "resource",
+                "resource": { "uri": "file:///notes/empty.txt", "text": "", "_meta": { "source": "notes" } },
+            })
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "image content may not be embedded as a resource")]
+    fn only_text_and_binary_contents_are_embedded() {
+        let _ = Content::image("png-bytes", "image/png").as_resource("file:///images/logo.png", None);
     }
 }
