@@ -279,3 +279,39 @@ async fn embedding_refuses_what_it_cannot_embed(_app: Application) {
         "Resource [file://resources/pair] must return exactly one content item to be embedded, but returned 2."
     );
 }
+
+struct EmbeddingResource;
+
+impl Resource for EmbeddingResource {
+    fn description(&self) -> String {
+        "Embeds the daily plan.".into()
+    }
+
+    fn uri(&self) -> String {
+        "file://resources/embedding.md".into()
+    }
+
+    async fn handle(&self, request: Request) -> laravel::Result<Response> {
+        Response::embedded_resource(&DailyPlanResource, &request).await
+    }
+}
+
+#[laravel::test(app = common::create)]
+async fn resources_cant_answer_with_an_embedded_resource(_app: Application) {
+    let server = || {
+        Server::new("Notes")
+            .resource(EmbeddingResource)
+            .resource(DailyPlanResource)
+    };
+
+    server()
+        .test()
+        .resource("file://resources/embedding.md")
+        .await
+        .assert_error_code(-32603);
+    server()
+        .test()
+        .resource("file://resources/daily-plan.md")
+        .await
+        .assert_ok();
+}
