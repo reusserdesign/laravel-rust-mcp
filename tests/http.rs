@@ -81,6 +81,34 @@ async fn stateless_requests_must_mirror_their_headers(app: Application) {
 }
 
 #[laravel::test(app = common::create)]
+async fn task_requests_mirror_the_task_id_in_the_name_header(app: Application) {
+    for method in ["tasks/get", "tasks/update", "tasks/cancel"] {
+        let params = json!({ "taskId": "task-123" });
+
+        let matching = post(&app, "/mcp/weather", method, Some("task-123"), params.clone()).await;
+        matching.assert_status(404);
+        assert_eq!(matching.json()["error"]["code"], -32601);
+
+        let mismatched = post(&app, "/mcp/weather", method, Some("task-456"), params.clone()).await;
+        mismatched.assert_status(400);
+        assert_eq!(
+            mismatched.json()["error"],
+            json!({
+                "code": -32020,
+                "message": "Header mismatch: Mcp-Name header value 'task-456' does not match body value 'task-123'",
+            })
+        );
+
+        let missing = post(&app, "/mcp/weather", method, None, params).await;
+        missing.assert_status(400);
+        assert_eq!(
+            missing.json()["error"]["message"],
+            "Header mismatch: the Mcp-Name header is missing"
+        );
+    }
+}
+
+#[laravel::test(app = common::create)]
 async fn mirrored_arguments_must_match_their_headers(app: Application) {
     let params = json!({ "name": "regional-alerts", "arguments": { "region": "us-west1" } });
 

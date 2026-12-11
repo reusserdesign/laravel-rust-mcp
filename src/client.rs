@@ -794,11 +794,9 @@ impl Client {
             request = request
                 .header("mcp-protocol-version", version)
                 .header("mcp-method", method);
-            let name = match method {
-                "tools/call" | "prompts/get" => message.pointer("/params/name").and_then(Value::as_str),
-                "resources/read" => message.pointer("/params/uri").and_then(Value::as_str),
-                _ => None,
-            };
+            let name = crate::protocol::name_key(method)
+                .and_then(|key| message.get("params")?.get(key))
+                .and_then(Value::as_str);
             if let Some(name) = name {
                 request = request.header("mcp-name", encode_header(name));
             }
