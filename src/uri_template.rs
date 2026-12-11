@@ -112,6 +112,41 @@ impl UriTemplate {
             })
             .collect()
     }
+
+    /// The URI the template gives for the variables, each percent-encoded so it stays one
+    /// segment. Fails when a variable is missing, empty, or neither a string nor an integer.
+    pub(crate) fn expand_encoded(&self, variables: &Map<String, Value>) -> laravel::Result<String> {
+        self.parts
+            .iter()
+            .map(|part| match part {
+                Part::Literal(literal) => Ok(literal.clone()),
+                Part::Variable(name) => {
+                    let value = match variables.get(name) {
+                        Some(Value::String(value)) if !value.is_empty() => value.clone(),
+                        Some(Value::Number(number)) if number.is_i64() || number.is_u64() => number.to_string(),
+                        _ => {
+                            return Err(laravel::Error::msg(format!(
+                                "Missing a value for the [{name}] variable of URI template [{}].",
+                                self.template
+                            )));
+                        }
+                    };
+                    Ok(percent_encode(&value))
+                }
+            })
+            .collect()
+    }
+}
+
+/// Percent-encode everything but the unreserved characters of RFC 3986.
+fn percent_encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 impl From<&str> for UriTemplate {
@@ -153,5 +188,39 @@ mod tests {
             template.expand(&json!({ "table": "posts", "column": "id" }).as_object().unwrap().clone()),
             "db://posts.id/rows"
         );
+    }
+
+    #[test]
+    fn variables_expand_percent_encoded() {
+        let template = UriTemplate::new("file://users/{user_id}/files/{file_id}");
+        let variables = json!({ "user_id": 42, "file_id": "notes.md" });
+        assert_eq!(
+            template.expand_encoded(variables.as_object().unwrap()).unwrap(),
+            "file://users/42/files/notes.md"
+        );
+
+        let template = UriTemplate::new("file://files/{filename}");
+        let uri = template
+            .expand_encoded(json!({ "filename": "folder/my notes.md" }).as_object().unwrap())
+            .unwrap();
+        assert_eq!(uri, "file://files/folder%2Fmy%20notes.md");
+        assert_eq!(template.matches(&uri).unwrap()["filename"], "folder%2Fmy%20notes.md");
+    }
+
+    #[test]
+    fn expanding_needs_a_string_or_integer_for_every_variable() {
+        let template = UriTemplate::new("file://users/{user_id}");
+        for variables in [
+            json!({}),
+            json!({ "user_id": "" }),
+            json!({ "user_id": [1] }),
+            json!({ "user_id": null }),
+        ] {
+            let error = template.expand_encoded(variables.as_object().unwrap()).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Missing a value for the [user_id] variable of URI template [file://users/{user_id}]."
+            );
+        }
     }
 }
