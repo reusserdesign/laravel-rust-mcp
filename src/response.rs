@@ -3,7 +3,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::content::{Body, Content, ResourceLink};
+use crate::content::{Annotations, Body, Content, ResourceLink};
 use crate::{Request, Resource};
 
 /// The response of a tool, resource, or prompt: one or more pieces of content, and optionally
@@ -242,6 +242,24 @@ impl Response {
             .content
             .into_iter()
             .map(|content| content.as_resource(uri, mime_type))
+            .collect();
+        self
+    }
+
+    /// Set the annotations given on every piece of content and keep their others, as
+    /// laravel/mcp's `annotations` argument does for an embedded resource, which keeps the
+    /// resource's own:
+    ///
+    /// ```ignore
+    /// let response = Response::embedded_resource(&DailyReport, &request).await?;
+    /// Ok(response.merge_annotations(Annotations::new().priority(0.2)))
+    /// ```
+    #[must_use]
+    pub fn merge_annotations(mut self, annotations: Annotations) -> Self {
+        self.content = self
+            .content
+            .into_iter()
+            .map(|content| content.merge_annotations(annotations.clone()))
             .collect();
         self
     }
