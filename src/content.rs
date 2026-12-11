@@ -52,6 +52,22 @@ impl Annotations {
         self
     }
 
+    /// These annotations with each one `over` sets replacing this one's, as laravel/mcp merges
+    /// the annotations given when embedding a resource over the resource's own.
+    #[must_use]
+    pub fn merge(mut self, over: Self) -> Self {
+        if !over.audience.is_empty() {
+            self.audience = over.audience;
+        }
+        if over.priority.is_some() {
+            self.priority = over.priority;
+        }
+        if over.last_modified.is_some() {
+            self.last_modified = over.last_modified;
+        }
+        self
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self == &Self::default()
     }
@@ -306,6 +322,14 @@ impl Content {
     #[must_use]
     pub fn annotations(mut self, annotations: Annotations) -> Self {
         self.annotations = annotations;
+        self
+    }
+
+    /// Set the annotations given and keep the content's others, such as an embedded
+    /// resource's own. See [`Annotations::merge`].
+    #[must_use]
+    pub fn merge_annotations(mut self, annotations: Annotations) -> Self {
+        self.annotations = std::mem::take(&mut self.annotations).merge(annotations);
         self
     }
 
