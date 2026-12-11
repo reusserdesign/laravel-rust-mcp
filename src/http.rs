@@ -255,12 +255,17 @@ fn check_headers(server: &Server, incoming: &Incoming, request: &Request) -> Res
     let header_version = request.header("mcp-protocol-version");
 
     if !incoming.is_modern() {
-        return match header_version {
-            Some(version) if !LEGACY_PROTOCOL_VERSIONS.contains(&version) && incoming.method != "initialize" => {
-                Err(RpcError::unsupported_version(version, &LEGACY_PROTOCOL_VERSIONS))
-            }
-            _ => Ok(()),
-        };
+        if let Some(version) = header_version
+            && !LEGACY_PROTOCOL_VERSIONS.contains(&version)
+            && incoming.method != "initialize"
+        {
+            return Err(RpcError::unsupported_version(version, &LEGACY_PROTOCOL_VERSIONS));
+        }
+
+        // Legacy clients may leave out the method and name headers, but any they send must
+        // still match the body.
+        check_method_header(incoming, request, false)?;
+        return check_name_header(incoming, request, false);
     }
 
     let body_version = incoming.protocol_version().unwrap_or_default();
@@ -274,30 +279,8 @@ fn check_headers(server: &Server, incoming: &Incoming, request: &Request) -> Res
         Some(_) => {}
     }
 
-    match request.header("mcp-method") {
-        None => return Err(mismatch("the Mcp-Method header is missing")),
-        Some(method) if method != incoming.method => {
-            return Err(mismatch(&format!(
-                "Mcp-Method header value '{method}' does not match body value '{}'",
-                incoming.method
-            )));
-        }
-        Some(_) => {}
-    }
-
-    if let Some(name) = incoming.header_name() {
-        let header = request.header("mcp-name").map(decode_header);
-        match header {
-            None => return Err(mismatch("the Mcp-Name header is missing")),
-            Some(None) => return Err(mismatch("the Mcp-Name header is malformed")),
-            Some(Some(header)) if header != name => {
-                return Err(mismatch(&format!(
-                    "Mcp-Name header value '{header}' does not match body value '{name}'"
-                )));
-            }
-            Some(Some(_)) => {}
-        }
-    }
+    check_method_header(incoming, request, true)?;
+    check_name_header(incoming, request, true)?;
 
     if incoming.method == "tools/call" {
         let tool = incoming.params.get("name").and_then(Value::as_str).unwrap_or_default();
@@ -326,6 +309,35 @@ fn check_headers(server: &Server, incoming: &Incoming, request: &Request) -> Res
     }
 
     Ok(())
+}
+
+/// Check `Mcp-Method` against the body's method. A legacy request needn't send it.
+fn check_method_header(incoming: &Incoming, request: &Request, required: bool) -> Result<(), RpcError> {
+    match request.header("mcp-method") {
+        None if required => Err(mismatch("the Mcp-Method header is missing")),
+        Some(method) if method != incoming.method => Err(mismatch(&format!(
+            "Mcp-Method header value '{method}' does not match body value '{}'",
+            incoming.method
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Check `Mcp-Name` against the body's name, for the methods that name a target. A legacy
+/// request needn't send it.
+fn check_name_header(incoming: &Incoming, request: &Request, required: bool) -> Result<(), RpcError> {
+    let Some(name) = incoming.header_name() else {
+        return Ok(());
+    };
+    match request.header("mcp-name").map(decode_header) {
+        None if required => Err(mismatch("the Mcp-Name header is missing")),
+        None => Ok(()),
+        Some(None) => Err(mismatch("the Mcp-Name header is malformed")),
+        Some(Some(header)) if header != name => Err(mismatch(&format!(
+            "Mcp-Name header value '{header}' does not match body value '{name}'"
+        ))),
+        Some(Some(_)) => Ok(()),
+    }
 }
 
 fn mismatch(detail: &str) -> RpcError {
