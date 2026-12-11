@@ -7,7 +7,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
 
-use crate::content::Body;
+use crate::content::{Body, Content};
 use crate::protocol::{Incoming, LEGACY_PROTOCOL_VERSIONS, MODERN_PROTOCOL_VERSIONS, RpcError, meta, result_message};
 use crate::request::{Notifier, Request};
 use crate::{Response, Server};
@@ -245,6 +245,13 @@ impl Server {
         let response = resource.read(request).await.map_err(rpc_error)?;
         if response.is_error {
             return Err(RpcError::internal(response.text_content()));
+        }
+        // A resource's contents are the resource: one embedded in them, as tools and prompts may
+        // answer with, is a mistake laravel/mcp refuses.
+        if response.content.iter().any(Content::is_embedded) {
+            return Err(rpc_error(laravel::Error::msg(format!(
+                "resource [{uri}] answered with an embedded resource, which only tools and prompts may return"
+            ))));
         }
 
         let mut result = json!({
