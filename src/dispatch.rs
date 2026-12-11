@@ -107,8 +107,8 @@ impl Server {
             "prompts/get" => self.get_prompt(incoming, call).await,
             "completion/complete" => self.complete(incoming, call).await,
             "subscriptions/listen" => Ok(self.listen(incoming, call)),
-            "skills/list" if !self.inner.skills.is_empty() => self.list_skills(incoming, call).await,
-            "skills/get" if !self.inner.skills.is_empty() => self.get_skill(incoming, call).await,
+            "skills/list" if self.has_skills() => self.list_skills(incoming, call).await,
+            "skills/get" if self.has_skills() => self.get_skill(incoming, call).await,
             method => Err(RpcError::new(
                 crate::protocol::code::METHOD_NOT_FOUND,
                 format!("The method [{method}] was not found."),
@@ -195,7 +195,7 @@ impl Server {
             }
         }
         if !templates {
-            for skill in &self.inner.skills {
+            for skill in &self.skills(&request).await {
                 if skill.offered(&request).await {
                     resources.push(skill.resource());
                 }
@@ -228,7 +228,7 @@ impl Server {
             }
         }
         let Some((resource, variables)) = found else {
-            for skill in &self.inner.skills {
+            for skill in &self.skills(&request).await {
                 if let Some(contents) = skill.read(uri)
                     && skill.offered(&request).await
                 {
@@ -389,7 +389,7 @@ impl Server {
     async fn list_skills(&self, incoming: &Incoming, call: &Call) -> Result<Value, RpcError> {
         let request = Self::request(incoming, call, Map::new());
         let mut skills = Vec::new();
-        for skill in &self.inner.skills {
+        for skill in &self.skills(&request).await {
             if skill.offered(&request).await {
                 skills.push(skill.entry());
             }
@@ -400,7 +400,7 @@ impl Server {
     async fn get_skill(&self, incoming: &Incoming, call: &Call) -> Result<Value, RpcError> {
         let uri = required_string(&incoming.params, "uri")?;
         let request = Self::request(incoming, call, Map::new());
-        for skill in &self.inner.skills {
+        for skill in &self.skills(&request).await {
             if skill.uri() == uri && skill.offered(&request).await {
                 return Ok(json!({ "skill": skill.entry() }));
             }

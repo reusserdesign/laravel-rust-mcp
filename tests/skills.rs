@@ -175,3 +175,37 @@ async fn skills_are_built_from_their_contents(_app: Application) {
         .await
         .assert_error_code(-32602);
 }
+
+#[laravel::test(app = common::create)]
+async fn skills_may_be_built_for_each_request(_app: Application) {
+    // Skills kept elsewhere, such as in a database, which change while the server runs.
+    let stored = std::sync::Arc::new(std::sync::Mutex::new(vec![("deploy", "Deploy the app.")]));
+    let source = stored.clone();
+    let server = Server::new("Skills").skills_for(move |_request| {
+        let skills: Vec<Skill> = source
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(name, description)| Skill::new(*name, *description, format!("# {name}")))
+            .collect();
+        async move { Ok(skills) }
+    });
+
+    let discover = server.test().request("server/discover", json!({})).await;
+    assert_eq!(
+        discover.result()["capabilities"]["extensions"],
+        json!({ "io.modelcontextprotocol/skills": {} })
+    );
+    let list = server.test().request("skills/list", json!({})).await;
+    assert_eq!(list.result()["skills"].as_array().map(Vec::len), Some(1));
+
+    stored.lock().unwrap().push(("rollback", "Roll the app back."));
+    let list = server.test().request("skills/list", json!({})).await;
+    assert_eq!(list.result()["skills"][1]["uri"], "skill://rollback/SKILL.md");
+    server
+        .test()
+        .resource("skill://rollback/SKILL.md")
+        .await
+        .assert_ok()
+        .assert_see("# rollback");
+}
