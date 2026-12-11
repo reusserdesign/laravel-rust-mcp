@@ -3,7 +3,8 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::content::{Content, ResourceLink};
+use crate::content::{Body, Content, ResourceLink};
+use crate::{Request, Resource};
 
 /// The response of a tool, resource, or prompt: one or more pieces of content, and optionally
 /// structured content and result metadata.
@@ -89,6 +90,103 @@ impl Response {
         Self::from(Content::resource_link(link))
     }
 
+    /// One of your resources, embedded so the client gets its contents inline, with its URI, MIME
+    /// type, and annotations, and needs no `resources/read`. The contents come from the
+    /// resource's `handle`, so they match what reading the URI returns. The resource is read
+    /// with the request's `_meta` and user, but none of its arguments.
+    ///
+    /// ```
+    /// # use laravel_mcp::{Request, Resource, Response};
+    /// # struct BrandGuidelinesResource;
+    /// # impl Resource for BrandGuidelinesResource {
+    /// #     fn description(&self) -> String { String::new() }
+    /// #     async fn handle(&self, _request: Request) -> laravel::Result<Response> { Ok(Response::text("")) }
+    /// # }
+    /// # async fn handle(request: Request) -> laravel::Result<Response> {
+    /// let copy = request.string("copy").unwrap_or_default();
+    ///
+    /// Ok(Response::embedded_resource(&BrandGuidelinesResource, &request)
+    ///     .await?
+    ///     .and(Response::text(format!("Review this copy against the guidelines:\n\n{copy}"))))
+    /// # }
+    /// ```
+    ///
+    /// When the resource answers with an error, so does this response.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the resource is a template, which needs
+    /// [`embedded_resource_with`](Self::embedded_resource_with), when reading it fails, or when
+    /// it returns other than one piece of content.
+    pub async fn embedded_resource(resource: &impl Resource, request: &Request) -> laravel::Result<Self> {
+        Self::embedded_resource_with(resource, Value::Object(Map::new()), request).await
+    }
+
+    /// A resource template embedded at the URI its variables give, such as
+    /// `json!({ "user_id": 42, "file_id": "notes.md" })`. Values are percent-encoded. Otherwise
+    /// the same as [`embedded_resource`](Self::embedded_resource).
+    ///
+    /// # Errors
+    ///
+    /// Fails when a variable is missing, when the resource isn't a template but variables are
+    /// given, when reading it fails, or when it returns other than one piece of content.
+    pub async fn embedded_resource_with<R: Resource>(
+        resource: &R,
+        variables: Value,
+        request: &Request,
+    ) -> laravel::Result<Self> {
+        let variables = match variables {
+            Value::Object(variables) => variables,
+            Value::Null => Map::new(),
+            _ => {
+                return Err(laravel::Error::msg(
+                    "The variables of an embedded resource must be an object.",
+                ));
+            }
+        };
+        let (uri, arguments) = match resource.uri_template() {
+            Some(template) => {
+                let uri = template.expand_encoded(&variables)?;
+                let arguments = template.matches(&uri).unwrap_or_default();
+                (uri, arguments)
+            }
+            None if variables.is_empty() => (resource.uri(), Map::new()),
+            None => {
+                return Err(laravel::Error::msg(
+                    "Only resource templates accept variables when embedded.",
+                ));
+            }
+        };
+
+        let read = Request {
+            arguments,
+            uri: Some(uri.clone()),
+            meta: request.meta.clone(),
+            http: request.http.clone(),
+            actor: request.actor.clone(),
+            notifier: None,
+        };
+        let response = resource.handle(read).await?;
+        if response.is_error {
+            return Ok(Self::error(response.text_content()));
+        }
+        let [content] = response.content.as_slice() else {
+            return Err(laravel::Error::msg(format!(
+                "Resource [{uri}] must return exactly one content item to be embedded, but returned {}.",
+                response.content.len()
+            )));
+        };
+
+        let Value::Object(contents) = content.to_resource_contents(&uri, &resource.mime_type()) else {
+            unreachable!("resource contents are an object");
+        };
+        Ok(Self::from(Content {
+            body: Body::Embedded(contents),
+            annotations: resource.annotations(),
+            ..Content::text("")
+        }))
+    }
+
     /// A response of several pieces of content.
     pub fn many<C: Into<Content>>(content: impl IntoIterator<Item = C>) -> Self {
         Self {
@@ -129,6 +227,22 @@ impl Response {
     #[must_use]
     pub fn with_meta(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
         self.meta.insert(key.into(), value.into());
+        self
+    }
+
+    /// Embed every piece of text or binary content as a resource at `uri`. See
+    /// [`Content::as_resource`].
+    ///
+    /// # Panics
+    ///
+    /// Panics for content other than text or binary contents.
+    #[must_use]
+    pub fn as_resource(mut self, uri: &str, mime_type: Option<&str>) -> Self {
+        self.content = self
+            .content
+            .into_iter()
+            .map(|content| content.as_resource(uri, mime_type))
+            .collect();
         self
     }
 

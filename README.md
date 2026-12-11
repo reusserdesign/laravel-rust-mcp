@@ -98,6 +98,15 @@ Long calls can report progress with `request.progress(...)` or send any notifica
 
 `Response::text`, `error`, `json`, `structured`, `image`, `audio`, `blob`, `resource_link` and `many` build results, and `and`, `with_structured_content` and `with_meta` add to them.
 
+To give the client a resource's contents inline, with no `resources/read`, embed it. `embedded_resource` reads one of your resources, and `embedded_resource_with` a resource template at the URI its variables give; `as_resource` embeds text or binary contents of your own under a URI:
+
+```rust
+Ok(Response::embedded_resource(&BrandGuidelinesResource, &request)
+    .await?
+    .and(Response::embedded_resource_with(&UserFileResource, json!({ "user_id": 42, "file_id": "notes.md" }), &request).await?)
+    .and(Response::text(markdown).as_resource("file:///notes/standup.md", Some("text/markdown"))))
+```
+
 ## Resources
 
 ```rust
