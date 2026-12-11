@@ -394,11 +394,13 @@ impl Server {
         });
         let mut extensions = self.inner.extensions.clone();
         if self.inner.has_apps {
-            extensions.entry(crate::app::UI_EXTENSION).or_insert_with(|| json!({}));
+            extensions
+                .entry(crate::protocol::extension::UI)
+                .or_insert_with(|| json!({}));
         }
         if !self.inner.skills.is_empty() {
             extensions
-                .entry(crate::skill::SKILLS_EXTENSION)
+                .entry(crate::protocol::extension::SKILLS)
                 .or_insert_with(|| json!({}));
         }
         if !extensions.is_empty() {
