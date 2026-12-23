@@ -8,10 +8,10 @@ Servers are served over Streamable HTTP, over stdio, or both. They speak protoco
 
 ```toml
 [dependencies]
-laravel-mcp-server = "0.4"
+laravel-mcp-server = "0.5"
 
 [dev-dependencies]
-laravel-mcp-server = { version = "0.4", features = ["testing"] }
+laravel-mcp-server = { version = "0.5", features = ["testing"] }
 ```
 
 The crate is imported as `laravel_mcp`.
